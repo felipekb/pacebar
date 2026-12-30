@@ -87,6 +87,7 @@ struct UsageClient: Sendable {
         }
         try send(initialize)
         var initialized = false
+        var claudeSignedOut = false
         while true {
             let line = try stream.next()
             guard let json = try? JSONSerialization.jsonObject(with: line) as? JSON else { continue }
@@ -109,6 +110,20 @@ struct UsageClient: Sendable {
                 }
                 isReady = id == "init"
                 payload = response["response"] as? JSON
+                // A signed-out Claude CLI returns a successful get_usage with no limits.
+                // An active subscription can also have tokenSource "none", and a valid
+                // API or third-party account may not report plan limits at all.
+                if isReady, let account = payload?["account"] as? JSON {
+                    claudeSignedOut =
+                        account["apiProvider"] as? String == "firstParty"
+                        && account["tokenSource"] as? String == "none"
+                        && (account["apiKeySource"] as? String ?? "none") == "none"
+                        && account["subscriptionType"] as? String == nil
+                } else if claudeSignedOut, payload?["rate_limits_available"] as? Bool == false,
+                    payload?["subscription_type"] as? String == nil
+                {
+                    throw UsageError.signedOut
+                }
             }
             if isReady {
                 if !initialized {

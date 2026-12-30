@@ -36,6 +36,12 @@ struct WidgetSnapshot: Codable, Equatable, Sendable {
     static let kind = "PaceBarUsage"
     var codex: WidgetBalance?
     var claude: WidgetBalance?
+    // Optional so snapshots from earlier versions remain readable.
+    var setup: [Provider]?
+
+    func needsSetup(_ provider: Provider) -> Bool {
+        self[provider] == nil && setup?.contains(provider) == true
+    }
 
     subscript(_ provider: Provider) -> WidgetBalance? {
         provider == .codex ? codex : claude
@@ -45,7 +51,7 @@ struct WidgetSnapshot: Codable, Equatable, Sendable {
     var oldest: Date? { balances.map(\.observed).min() }
 
     func visible(at date: Date) -> Self {
-        Self(codex: codex?.visible(at: date), claude: claude?.visible(at: date))
+        Self(codex: codex?.visible(at: date), claude: claude?.visible(at: date), setup: setup)
     }
 
     // Schedule the transitions up front: the menu bar app may have quit or gone to sleep.

@@ -7,7 +7,8 @@ extension UsageStore {
             guard let value = reading(provider) else { return nil }
             return WidgetBalance(value, lastKnown: states[provider]?.problem != nil)
         }
-        return WidgetSnapshot(codex: balance(.codex), claude: balance(.claude))
+        let setup = setupProviders
+        return WidgetSnapshot(codex: balance(.codex), claude: balance(.claude), setup: setup.isEmpty ? nil : setup)
     }
 
     func publishWidgets(

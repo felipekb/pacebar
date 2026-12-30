@@ -43,10 +43,15 @@ struct WidgetFace: View {
                 logo(.claude, size: 24)
             }
             Text("Open PaceBar").font(.system(size: 15, weight: .semibold))
-            Text("Refresh to see your allowances.")
+            Text(emptyMessage)
                 .font(.system(size: 12)).foregroundStyle(.secondary)
         }
         .multilineTextAlignment(.center)
+    }
+
+    private var emptyMessage: String {
+        guard let setup = snapshot.setup, let first = setup.first else { return "Refresh to see your allowances." }
+        return setup.count == 1 ? "Set up \(first.name) to see usage." : "Set up Codex or Claude Code to see usage."
     }
 
     private var small: some View {
@@ -55,12 +60,14 @@ struct WidgetFace: View {
                 let balance = snapshot[provider]
                 HStack(spacing: 10) {
                     ZStack {
-                        Circle().stroke(.primary.opacity(0.12), lineWidth: 4)
-                        Circle()
-                            .trim(from: 0, to: balance?.allowance.fractionLeft ?? 0)
-                            .stroke(tint(provider), style: StrokeStyle(lineWidth: 4, lineCap: .round))
-                            .rotationEffect(.degrees(-90))
-                            .widgetAccentable()
+                        if !snapshot.needsSetup(provider) {
+                            Circle().stroke(.primary.opacity(0.12), lineWidth: 4)
+                            Circle()
+                                .trim(from: 0, to: balance?.allowance.fractionLeft ?? 0)
+                                .stroke(tint(provider), style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                                .rotationEffect(.degrees(-90))
+                                .widgetAccentable()
+                        }
                         logo(provider, size: 18)
                     }
                     .frame(width: 35, height: 35)
@@ -68,7 +75,11 @@ struct WidgetFace: View {
                     .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(provider.name).font(.system(size: 11.5, weight: .medium))
-                        remaining(balance, size: 21)
+                        if snapshot.needsSetup(provider) {
+                            Text("Set up").font(.system(size: 13)).foregroundStyle(.secondary)
+                        } else {
+                            remaining(balance, size: 21)
+                        }
                     }
                 }
                 .accessibilityElement(children: .combine)
@@ -83,9 +94,9 @@ struct WidgetFace: View {
     private var medium: some View {
         VStack(spacing: 10) {
             HStack(spacing: 14) {
-                column(.codex)
+                providerView(.codex)
                 Divider()
-                column(.claude)
+                providerView(.claude)
             }
             HStack(spacing: 4) {
                 updated
@@ -94,6 +105,30 @@ struct WidgetFace: View {
             }
         }
         .lineLimit(1).minimumScaleFactor(0.75)
+    }
+
+    @ViewBuilder
+    private func providerView(_ provider: Provider) -> some View {
+        if snapshot.needsSetup(provider) {
+            Link(destination: WidgetDestination.overview.url) {
+                VStack(alignment: .leading, spacing: 9) {
+                    brand(provider, size: family == .systemMedium ? 17 : 21)
+                    HStack(spacing: 4) {
+                        Text("Set up in PaceBar")
+                        Image(systemName: "arrow.up.right")
+                    }
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: family == .systemMedium ? .infinity : nil, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        } else if family == .systemMedium {
+            column(provider)
+        } else {
+            section(provider)
+        }
     }
 
     private func column(_ provider: Provider) -> some View {
@@ -130,11 +165,11 @@ struct WidgetFace: View {
                 updated
             }
             Spacer(minLength: 6)
-            section(.codex)
+            providerView(.codex)
             Spacer(minLength: 6)
             Divider()
             Spacer(minLength: 6)
-            section(.claude)
+            providerView(.claude)
             if sharedResetDate != nil {
                 Spacer(minLength: 6)
                 HStack(spacing: 4) {

@@ -129,7 +129,15 @@ enum CoreTests {
         try expectError(.invalid) { try UsageDecoder.read(.codex, payload: [:], at: now) }
         try expectError(.unavailable) { try UsageDecoder.read(.claude, payload: [:], at: now) }
         try check(UsageError.from("429 Too Many Requests") == .busy, "Backoff message")
+        try check(UsageError.from("Rate limit exceeded") == .busy, "Explicit rate limiting")
+        try check(UsageError.from("Could not fetch rate limits: offline") == .unavailable, "Offline is not a 429")
         try check(UsageError.from("please log in") == .signedOut, "Sign-in message")
+        try check(UsageError.from("Not logged in") == .signedOut, "Signed out message")
+        try check(UsageError.from("Not signed in") == .signedOut, "Missing account message")
+        try check(Provider.codex.install == "brew install --cask codex", "Codex install command")
+        try check(Provider.claude.install == "brew install --cask claude-code", "Claude install command")
+        try check(Provider.codex.signIn == "codex login", "Codex sign-in command")
+        try check(Provider.claude.signIn == "claude auth login", "Claude sign-in command")
     }
 
     static func widgets() throws {
@@ -170,6 +178,13 @@ enum CoreTests {
             ], "Order and deduplicate timeline changes")
         try cache.write(WidgetSnapshot())
         try check(try cache.read().balances.isEmpty, "Clear old data on sign-out")
+        let legacy = try JSONDecoder().decode(WidgetSnapshot.self, from: Data("{}".utf8))
+        try check(legacy.setup == nil, "Older snapshots have no setup hints")
+        try cache.write(WidgetSnapshot(claude: WidgetBalance(claude), setup: [.codex]))
+        let single = try cache.read().visible(at: now)
+        try check(single.needsSetup(.codex) && !single.needsSetup(.claude), "Provider-specific setup hint")
+        let expired = single.visible(at: now.addingTimeInterval(86400))
+        try check(expired.needsSetup(.codex) && !expired.needsSetup(.claude), "Expiry does not imply sign-out")
         try Data("invalid".utf8).write(to: cache.file)
         try check((try? cache.read()) == nil, "Unreadable snapshots are rejected")
         for link in [WidgetDestination.overview, .detail(.codex), .detail(.claude)] {
@@ -207,6 +222,16 @@ enum CoreTests {
             """#)
         try check(try codex.fetch().primary.left == 7.5, "Codex handshake and chunked data")
         try mock(
+            .codex,
+            #"""
+            read -r init
+            echo '{"id":1,"result":{}}'
+            read -r ack
+            read -r usage
+            echo '{"id":2,"error":{"code":-32600,"message":"codex account authentication required to read rate limits"}}'
+            """#)
+        try expectError(.signedOut) { try codex.fetch() }
+        try mock(
             .claude,
             #"""
             read -r init
@@ -216,6 +241,28 @@ enum CoreTests {
             echo '{"type":"control_response","response":{"subtype":"success","request_id":"limits","response":{"rate_limits":{"five_hour":{"utilization":24}}}}}'
             """#)
         try check(try claude.fetch().primary.left == 76, "Claude control requests only")
+        func claudeWithoutLimits(_ account: String, subscription: String = "null") throws {
+            try mock(
+                .claude,
+                #"""
+                read -r init
+                echo '{"type":"control_response","response":{"subtype":"success","request_id":"init","response":{"account":\#(account)}}}'
+                read -r usage
+                echo '{"type":"control_response","response":{"subtype":"success","request_id":"limits","response":{"subscription_type":\#(subscription),"rate_limits_available":false,"rate_limits":null}}}'
+                """#)
+        }
+        let noLimits = UsageError.noLimit("This sign-in doesn’t report plan limits.")
+        let noToken = #"{"tokenSource":"none","apiProvider":"firstParty"}"#
+        try claudeWithoutLimits(noToken)
+        try expectError(.signedOut) { try claude.fetch() }
+        try claudeWithoutLimits(noToken, subscription: #""pro""#)
+        try expectError(noLimits) { try claude.fetch() }
+        try claudeWithoutLimits(#"{"tokenSource":"none","apiProvider":"firstParty","subscriptionType":"pro"}"#)
+        try expectError(noLimits) { try claude.fetch() }
+        try claudeWithoutLimits(#"{"tokenSource":"none","apiProvider":"firstParty","apiKeySource":"config"}"#)
+        try expectError(noLimits) { try claude.fetch() }
+        try claudeWithoutLimits(#"{"tokenSource":"none","apiProvider":"bedrock"}"#)
+        try expectError(noLimits) { try claude.fetch() }
         try mock(
             .claude,
             #"echo '{"type":"control_response","response":{"subtype":"error","request_id":"init","error":"please log in"}}'"#

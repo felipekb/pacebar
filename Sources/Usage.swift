@@ -1,6 +1,6 @@
 import Foundation
 
-enum Provider: String, CaseIterable, Sendable {
+enum Provider: String, CaseIterable, Codable, Sendable {
     case codex, claude
 
     var name: String { self == .codex ? "Codex" : "Claude Code" }

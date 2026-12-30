@@ -21,6 +21,14 @@ struct ProviderState: Sendable {
     var lastAttempt: Date?
     var fetching = false
 
+    var needsSetup: Bool { problem == .missing || problem == .signedOut }
+
+    var failed: Bool {
+        guard let problem, !needsSetup else { return false }
+        if case .noLimit = problem { return false }
+        return true
+    }
+
     func shouldRefresh(at now: Date, reason: UsageStore.Reason) -> Bool {
         guard !fetching else { return false }
         guard let lastAttempt else { return true }
@@ -30,7 +38,7 @@ struct ProviderState: Sendable {
         if reading?.isExpired(at: now) == true || problem == .resetting { return age >= 30 }
         switch reason {
         case .manual: return true
-        case .opened: return age >= 120
+        case .opened: return age >= (needsSetup ? 10 : 120)
         case .timer: return age >= 300
         }
     }
@@ -107,18 +115,27 @@ final class UsageStore: ObservableObject {
     }
 
     var fetching: Bool { states.values.contains(where: \.fetching) }
-    var failed: Bool { states.values.contains { $0.problem != nil } }
+    var failed: Bool { states.values.contains(where: \.failed) }
+    var setupProviders: [Provider] { Provider.allCases.filter { states[$0]?.needsSetup == true } }
+    var setupOnly: Bool { setupProviders.count == Provider.allCases.count }
+
     var updated: String {
         if fetching { return "Refreshing…" }
-        let dates = states.values.compactMap { $0.reading?.observed }
-        guard let oldest = dates.min() else { return failed ? "Check failed" : "Checking usage…" }
+        if setupOnly { return "Waiting for setup" }
+        let dates = Provider.allCases.compactMap { reading($0)?.observed }
+        guard let oldest = dates.min() else {
+            if failed { return "Check failed" }
+            return states.isEmpty ? "Checking usage…" : "No allowance reported"
+        }
         let age = now.timeIntervalSince(oldest)
         let when = age < 60 ? "just now" : "\(duration(age)) ago"
         return failed ? "Check failed · data from \(when)" : "Updated \(when)"
     }
 
     func reading(_ provider: Provider) -> Reading? {
-        guard let current = states[provider]?.reading, !current.isExpired(at: now) else { return nil }
+        guard let state = states[provider], !state.needsSetup,
+            let current = state.reading, !current.isExpired(at: now)
+        else { return nil }
         return current
     }
 
@@ -129,6 +146,7 @@ final class UsageStore: ObservableObject {
     }
 
     var heading: String {
+        if setupOnly { return "Set up PaceBar" }
         let monthly = Provider.allCases.compactMap { reading($0) }.filter(\.primary.monthly)
         guard !monthly.isEmpty else { return "Usage" }
         var style = Date.FormatStyle().month(.wide)
@@ -147,10 +165,10 @@ final class UsageStore: ObservableObject {
         return under.count == 2 ? "Room to use more on both plans" : "Room to use more on \(under[0].name)"
     }
 
-    func refresh(_ reason: Reason) {
+    func refresh(_ reason: Reason, only requested: Provider? = nil) {
         now = Date()
         if reason == .opened { login = SMAppService.mainApp.status }
-        for provider in Provider.allCases {
+        for provider in Provider.allCases where requested == nil || requested == provider {
             var state = states[provider] ?? ProviderState()
             guard state.shouldRefresh(at: now, reason: reason) else { continue }
             state.fetching = true
@@ -164,6 +182,7 @@ final class UsageStore: ObservableObject {
                 }.value
                 now = Date()
                 states[provider]?.receive(result)
+                if detail == provider && reading(provider) == nil { detail = nil }
                 if !fetching { publishWidgets() }
                 updateBar?()
                 if !fetching && reminders { await remindIfNeeded() }

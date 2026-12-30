@@ -12,32 +12,33 @@ struct StatusIcon {
     private let entries: [Entry]
     private let style: BarStyle
     private let failed: Bool
+    let description: String
 
     init(_ store: UsageStore) {
         style = store.barStyle
         failed = store.failed
-        entries = Provider.allCases.map { provider in
-            let reading = store.reading(provider)
-            let forecast = reading?.forecast
-            let left = reading?.primary.fractionLeft
+        entries = Provider.allCases.compactMap { provider in
+            guard let reading = store.reading(provider) else { return nil }
+            let forecast = reading.forecast
+            let left = reading.primary.fractionLeft
             let value = store.barStyle == .projected ? forecast.map { max(0, 1 - $0.fraction) } : left
-            var summary = "\(provider.name): "
-            if let left {
-                summary += "\(percent(left)) left"
-                if let forecast {
-                    summary += forecast.runsOut ? " · \(forecast.summary)" : " · \(forecast.summary) at reset"
-                    summary += " · \(forecast.difference)"
-                }
-                if store.states[provider]?.problem != nil { summary += " (last known)" }
-            } else {
-                summary += store.states[provider]?.problem?.message(for: provider) ?? "Checking usage…"
+            var summary = "\(provider.name): \(percent(left)) left"
+            if let forecast {
+                summary += forecast.runsOut ? " · \(forecast.summary)" : " · \(forecast.summary) at reset"
+                summary += " · \(forecast.difference)"
             }
+            if store.states[provider]?.problem != nil { summary += " (last known)" }
             return Entry(provider: provider, text: value.map(percent) ?? "—", fraction: value, summary: summary)
         }
-    }
-
-    var description: String {
-        (["PaceBar · \(style.rawValue)"] + entries.map(\.summary)).joined(separator: "\n")
+        let issues = Provider.allCases.compactMap { provider -> String? in
+            guard let state = store.states[provider], state.failed, store.reading(provider) == nil,
+                let problem = state.problem
+            else { return nil }
+            return "\(provider.name): \(problem.message(for: provider))"
+        }
+        let empty = store.setupOnly ? "Open to set up Codex or Claude Code" : store.updated
+        let title = "PaceBar · \(entries.isEmpty ? empty : style.rawValue)"
+        description = ([title] + entries.map(\.summary) + issues).joined(separator: "\n")
     }
 
     func image() -> NSImage {
@@ -47,9 +48,10 @@ struct StatusIcon {
         ]
         let sizes = entries.map { ($0.text as NSString).size(withAttributes: attributes) }
         let gap: CGFloat = style == .rings ? 4 : 11
-        let leading: CGFloat = style == .projected ? 16 : 0
+        let leading: CGFloat = style == .projected && !entries.isEmpty ? 16 : 0
         let widths: [CGFloat] = sizes.map { style == .rings ? 17 : 20 + ceil($0.width) }
-        let width = leading + widths.reduce(0, +) + gap + (failed ? 11 : 0)
+        let contentWidth = entries.isEmpty ? 18 : leading + widths.reduce(0, +) + gap * CGFloat(entries.count - 1)
+        let width = contentWidth + (failed ? 11 : 0)
         let size = NSSize(width: width, height: 18)
         let image = NSImage(size: size)
         image.isTemplate = true
@@ -65,7 +67,9 @@ struct StatusIcon {
         NSGraphicsContext.current = context
         context.cgContext.scaleBy(x: 2, y: 2)
         context.imageInterpolation = .high
-        if style == .projected {
+        if entries.isEmpty {
+            drawPaceBarMark()
+        } else if style == .projected {
             NSImage(systemSymbolName: "clock", accessibilityDescription: nil)?
                 .draw(in: NSRect(x: 0, y: 3, width: 12, height: 12))
         }
@@ -84,6 +88,21 @@ struct StatusIcon {
         bitmap.size = size
         image.addRepresentation(bitmap)
         return image
+    }
+
+    // A clickable version of the app icon when there are no balances to draw.
+    private func drawPaceBarMark() {
+        NSColor.black.setStroke()
+        let bars = NSBezierPath()
+        bars.lineWidth = 3
+        bars.lineCapStyle = .round
+        for index in 0..<3 {
+            let x = CGFloat(2 + 5 * index)
+            let height = CGFloat(4 + 4 * index)
+            bars.move(to: NSPoint(x: x, y: 3))
+            bars.line(to: NSPoint(x: x + 0.23 * height, y: 3 + height))
+        }
+        bars.stroke()
     }
 
     private func drawRing(at x: CGFloat, entry: Entry) {

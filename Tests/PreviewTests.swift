@@ -30,6 +30,8 @@ enum PreviewTests {
         precondition(store.signal?.contains("both") == true)
         try widgets(store, scenario: "usage")
         try widgetHandoff(store)
+        try menuBarSetup(store)
+        try setupPanels(store)
         try desktopWidget(store, preferences: prefs)
         checkSwitchingLayouts(store, preferences: prefs)
         for layout in PanelLayout.allCases {
@@ -67,6 +69,90 @@ enum PreviewTests {
         precondition(store.reading(.codex) == nil)
         precondition(store.widgetSnapshot.balances.isEmpty)
         print("Native view and refresh checks passed")
+    }
+
+    static func setupPanels(_ store: UsageStore) throws {
+        let both = store.states
+        let originalLayout = store.layout
+        let originalStyle = store.barStyle
+        defer {
+            store.states = both
+            store.layout = originalLayout
+            store.barStyle = originalStyle
+        }
+        for provider in Provider.allCases {
+            store.states = both
+            store.states[provider]?.receive(.failure(provider == .codex ? .signedOut : .missing))
+            precondition(store.widgetSnapshot.needsSetup(provider))
+            precondition(store.signal?.contains(provider.name) == false)
+            for layout in PanelLayout.allCases {
+                store.layout = layout
+                try render(store, "setup-\(provider.rawValue)-\(layout.rawValue)", provider == .codex ? .dark : .light)
+            }
+        }
+        store.states[.codex]?.receive(.failure(.missing))
+        precondition(store.setupOnly && store.heading == "Set up PaceBar" && store.updated == "Waiting for setup")
+        precondition(store.widgetSnapshot.balances.isEmpty && store.widgetSnapshot.setup == Provider.allCases)
+        try widgets(store, scenario: "setup")
+        try render(store, "setup-compact", .dark)
+        store.layout = .forecast
+        try render(store, "setup", .light)
+        store.states[.claude]?.receive(.failure(.noLimit("No personal limit reported.")))
+        precondition(!store.setupOnly && store.setupProviders == [.codex] && !store.failed)
+        precondition(!store.widgetSnapshot.needsSetup(.claude))
+        precondition(!StatusIcon(store).description.contains("%"))
+        store.states = both
+        store.states[.codex]?.receive(.failure(.unavailable))
+        precondition(store.failed && store.setupProviders.isEmpty)
+        precondition(StatusIcon(store).description.contains("Codex: 64%") && store.updated.contains("failed"))
+        store.states[.codex] = ProviderState(problem: .timedOut)
+        precondition(StatusIcon(store).description.contains("timed out"))
+        precondition(!StatusIcon(store).description.contains("64%"))
+    }
+
+    static func menuBarSetup(_ store: UsageStore) throws {
+        let both = store.states
+        let originalStyle = store.barStyle
+        defer {
+            store.states = both
+            store.barStyle = originalStyle
+        }
+        for style in BarStyle.allCases {
+            store.barStyle = style
+            store.states = both
+            let fullWidth = StatusIcon(store).image().size.width
+            for provider in Provider.allCases {
+                let other: Provider = provider == .codex ? .claude : .codex
+                for problem in [UsageError.missing, .signedOut] {
+                    store.states = both
+                    store.states[other]?.receive(.failure(problem))
+                    let icon = StatusIcon(store)
+                    let image = icon.image()
+                    precondition(!store.failed && store.setupProviders == [other])
+                    precondition(store.updated.hasPrefix("Updated") && store.widgetSnapshot[other] == nil)
+                    precondition(icon.description.contains(provider.name) && !icon.description.contains(other.name))
+                    precondition(image.size.width < fullWidth && image.size.height == 18 && image.isTemplate)
+                    if style == .rings { precondition(image.size.width == 17) }
+                    if problem == .missing {
+                        let bitmap = NSBitmapImageRep(data: image.tiffRepresentation!)!
+                        try save(bitmap, "bar-\(style.rawValue)-\(provider.rawValue)")
+                    }
+                    store.states[other]?.receive(.success(both[other]!.reading!))
+                    precondition(StatusIcon(store).image().size.width == fullWidth && store.setupProviders.isEmpty)
+                }
+            }
+            store.states[.codex]?.receive(.failure(.missing))
+            store.states[.claude]?.receive(.failure(.signedOut))
+            let icon = StatusIcon(store)
+            precondition(store.setupOnly && !store.failed && store.signal == nil && store.reset == nil)
+            precondition(!icon.description.contains("%") && icon.description.contains("set up"))
+            let image = icon.image()
+            precondition(image.size == NSSize(width: 18, height: 18) && image.isTemplate)
+            let bitmap = NSBitmapImageRep(data: image.tiffRepresentation!)!
+            precondition(bitmap.colorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh / 2)!.alphaComponent > 0)
+            try save(bitmap, "bar-\(style.rawValue)-empty")
+        }
+        print("Menu bar: Codex only, Claude Code only, setup and reconnection passed for all styles")
     }
 
     static func widgetHandoff(_ store: UsageStore) throws {
@@ -210,6 +296,12 @@ enum PreviewTests {
         state.receive(.failure(.busy))
         precondition(!state.shouldRefresh(at: store.now.addingTimeInterval(300), reason: .manual))
         precondition(state.shouldRefresh(at: store.now.addingTimeInterval(900), reason: .timer))
+        for problem in [UsageError.missing, .signedOut] {
+            state.receive(.failure(problem))
+            precondition(state.shouldRefresh(at: store.now, reason: .manual))
+            precondition(!state.shouldRefresh(at: store.now.addingTimeInterval(9), reason: .opened))
+            precondition(state.shouldRefresh(at: store.now.addingTimeInterval(10), reason: .opened))
+        }
     }
 
     static func render(_ store: UsageStore, _ title: String, _ scheme: ColorScheme) throws {

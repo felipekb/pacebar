@@ -1,12 +1,23 @@
 import Foundation
 
+extension Provider {
+    var install: String { "brew install --cask \(self == .codex ? "codex" : "claude-code")" }
+    var account: String { self == .codex ? "ChatGPT" : "your Claude account" }
+    var setupGuide: URL {
+        switch self {
+        case .codex: URL(string: "https://developers.openai.com/codex/cli/")!
+        case .claude: URL(string: "https://code.claude.com/docs/en/quickstart")!
+        }
+    }
+}
+
 enum UsageError: Error, Sendable, Equatable {
     case missing, signedOut, busy, invalid, unavailable, timedOut, resetting
     case noLimit(String)
 
     func message(for provider: Provider) -> String {
         switch self {
-        case .missing: "Couldn’t find the \(provider.name) CLI."
+        case .missing: "In Terminal, run “\(provider.install)” with Homebrew, then “\(provider.signIn)”."
         case .signedOut: "Sign in with “\(provider.signIn)” in Terminal."
         case .busy: "Usage checks are rate limited. PaceBar will retry."
         case .invalid: "The CLI returned an unfamiliar response. Check for updates."
@@ -19,9 +30,20 @@ enum UsageError: Error, Sendable, Equatable {
 
     static func from(_ message: String) -> UsageError {
         let lower = message.lowercased()
-        if ["429", "rate limit", "too many requests"].contains(where: lower.contains) { return .busy }
-        if ["401", "authenticat", "log in", "login", "sign in", "unauthorized"].contains(where: lower.contains) {
+        if ["429", "too many requests"].contains(where: lower.contains) { return .busy }
+        // Codex says "authentication required to read rate limits" when signed out.
+        if [
+            "401", "authentication required", "authentication failed", "authentication_error", "authentication expired",
+            "unauthenticated", "not authenticated", "unauthorized", "log in", "login", "not logged in",
+            "sign in", "not signed in", "signed out", "invalid api key",
+        ].contains(where: lower.contains) {
             return .signedOut
+        }
+        if lower == "rate limit"
+            || ["rate limited", "rate limit exceeded", "rate limit reached", "hit your rate limit", "rate_limit_"]
+                .contains(where: lower.contains)
+        {
+            return .busy
         }
         return .unavailable
     }

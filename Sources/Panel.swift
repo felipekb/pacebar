@@ -84,7 +84,10 @@ struct Panel: View {
                         )
                     }
                 }
-                if let signal = store.signal, store.layout != .compact {
+                if store.setupOnly {
+                    Text("Connect either account or both.")
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                } else if let signal = store.signal, store.layout != .compact {
                     let risk = Provider.allCases.contains { store.reading($0)?.forecast?.runsOut == true }
                     HStack(spacing: 5) {
                         Image(systemName: risk ? "exclamationmark.triangle" : "arrow.up.right.circle")
@@ -96,13 +99,17 @@ struct Panel: View {
             }
             .padding(.horizontal, 6)
             .padding(.bottom, 2)
+            let setup = store.setupProviders
             let stack =
-                store.layout == .dials
+                store.layout == .dials && setup.isEmpty
                 ? AnyLayout(HStackLayout(alignment: .top, spacing: 9))
                 : AnyLayout(VStackLayout(spacing: 9))
             stack {
-                ForEach(Provider.allCases, id: \.self) { provider in
-                    ProviderCard(store: store, provider: provider)
+                ForEach(Provider.allCases.filter { !setup.contains($0) }, id: \.self) { provider in
+                    ProviderCard(store: store, provider: provider, wideDial: !setup.isEmpty)
+                }
+                ForEach(setup, id: \.self) { provider in
+                    ProviderSetupCard(store: store, provider: provider)
                 }
             }
         }
@@ -131,7 +138,7 @@ struct Panel: View {
 
     private var footer: some View {
         HStack(spacing: 6) {
-            Circle().fill(store.failed ? Color.orange : store.fetching ? .secondary : .green)
+            Circle().fill(statusColor)
                 .frame(width: 6, height: 6)
                 .accessibilityHidden(true)
             Text(store.updated)
@@ -208,6 +215,12 @@ struct Panel: View {
         .font(.system(size: 14, weight: .medium))
         .foregroundStyle(.secondary)
         .padding(.horizontal, 6)
+    }
+
+    private var statusColor: Color {
+        if store.failed { return .orange }
+        if store.fetching || !Provider.allCases.contains(where: { store.reading($0) != nil }) { return .secondary }
+        return .green
     }
 
     private var desktopSelection: Binding<DesktopWidgetSize> {

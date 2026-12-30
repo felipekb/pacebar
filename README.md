@@ -1,10 +1,23 @@
 # PaceBar
 
-A native macOS menu bar app for the allowances reported by Codex and Claude Code. The two percentages show **what’s left now**, with Codex first. Click either provider in the panel for exact amounts, the reset in local time, and the math behind the forecast.
+A native macOS menu bar app for Codex and Claude Code. Use either account or both. By default, the menu bar shows **what’s left now**, with Codex first when both are connected. Click a provider in the panel for exact amounts, the reset in local time, and the math behind the forecast.
 
 ![PaceBar’s Forecast, Dials, and Compact layouts](Designs/layouts.png)
 
 Open [Designs.html](Designs.html) for the interactive design preview. It uses rounded example balances and a fixed date, so changing scenarios never makes a network request.
+
+## Connect an account
+
+Click the PaceBar icon. If a CLI is missing or signed out, its card shows the steps you need. Click a command to copy it, run it in Terminal, then choose **Check again** after signing in. PaceBar never runs install or sign-in commands for you.
+
+| Provider | Install with Homebrew if needed | Sign in |
+| --- | --- | --- |
+| [Codex](https://developers.openai.com/codex/cli/) | `brew install --cask codex` | `codex login` with ChatGPT |
+| [Claude Code](https://code.claude.com/docs/en/quickstart) | `brew install --cask claude-code` | `claude auth login` with your Claude account |
+
+The **Setup guide** links include other installation methods. Only accounts with a reading appear in the menu bar. When neither is set up, click PaceBar’s three-bar icon to see the instructions. A signed-in account whose plan reports no personal limit gets a separate explanation in the panel.
+
+![Menu bar with only Codex, only Claude Code, or neither account set up](Designs/menu-bar.png)
 
 ## Desktop widgets
 
@@ -32,7 +45,7 @@ These are account-level allowances. Work on other devices or in other apps can c
 ## Controls
 
 - Click the menu bar icon to open or close PaceBar. **⌘R** refreshes both providers.
-- **… → Layout** switches between Forecast, Dials, and Compact. Compact also switches the menu bar to two rings.
+- **… → Layout** switches between Forecast, Dials, and Compact. Compact also switches the menu bar to one ring per available account.
 - **… → Menu bar** shows remaining percentages now, remaining percentages at reset (clock icon), or rings.
 - **… → Open at login** and **Month-end reminder** are opt-in. The reminder requires macOS notification permission.
 
@@ -46,12 +59,12 @@ Codex supplies a reset timestamp. If Claude Code only supplies a monthly cap, Pa
 
 ## Running locally
 
-Requires macOS 14+, Swift 6 from Apple’s Command Line Tools, and signed-in `codex` and `claude` CLIs. PaceBar looks in `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`, and `/bin`. The Claude CLI must support the `get_usage` control request.
+Requires macOS 14+ and Swift 6 from Apple’s Command Line Tools. You can open PaceBar before installing either CLI. PaceBar looks in `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`, and `/bin`. The Claude CLI must support the `get_usage` control request.
 
 ```sh
 make test       # Offline fixtures and CLI protocol tests
 make previews   # Menu bar and widget renders, interactions, and data handoff tests
-make check      # Live, read-only usage check using the local CLI accounts
+make check      # Live, read-only diagnostic; succeeds when both CLIs report usage
 make run        # Build, ad-hoc sign, install in ~/Applications, and open
 ```
 
@@ -61,8 +74,8 @@ Quit an existing copy before installing a new build. The Makefile builds the Wid
 
 PaceBar asks `codex app-server --stdio` for `account/rateLimits/read` and Claude Code for `get_usage` with `skip_behaviors: true`. No model prompts or token-counting requests are sent. Authentication stays with the CLIs. Preferences and reminder reset dates are stored in user defaults.
 
-After a refresh, PaceBar replaces `~/Library/Caches/local.pacebar.PaceBar/widget-v1.json` with an owner-only snapshot of each primary allowance, observation time and freshness flag. The sandboxed extension has read-only access to that file. It makes no CLI or network requests. The widget marks readings as last known after a failed check or 30 minutes, hides their forecasts, and drops each balance at reset or after 24 hours, whichever comes first.
+After a refresh, PaceBar replaces `~/Library/Caches/local.pacebar.PaceBar/widget-v1.json` with an owner-only snapshot of each primary allowance, observation time, freshness flag and which providers need setup. The sandboxed extension has read-only access to that file. It makes no CLI or network requests. The widget marks readings as last known after a failed check or 30 minutes, hides their forecasts, and drops each balance at reset or after 24 hours, whichever comes first. Signing out clears that provider’s balance on the next check.
 
-The app checks on launch and about every five minutes while the display is awake. Reopening or waking can refresh readings older than two minutes. Each CLI runs independently. On a connection failure, a previously successful reading is labeled as stale until the window resets. A rate-limited check backs off for 15 minutes.
+The app checks on launch and about every five minutes while the display is awake. Reopening or waking can refresh readings older than two minutes and retry providers awaiting setup after ten seconds. Each CLI runs independently. On a connection failure, a previously successful reading is labeled as stale until the window resets. A rate-limited check backs off for 15 minutes.
 
 The provider marks come from [Lobe Icons](https://github.com/lobehub/lobe-icons) under the [MIT license](Resources/Icons-LICENSE.txt).

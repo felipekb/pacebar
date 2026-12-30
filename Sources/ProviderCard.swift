@@ -3,6 +3,7 @@ import SwiftUI
 struct ProviderCard: View {
     @ObservedObject var store: UsageStore
     let provider: Provider
+    var wideDial = false
     @Environment(\.colorScheme) private var scheme
     @State private var hovering = false
 
@@ -17,11 +18,17 @@ struct ProviderCard: View {
                 store.detail = provider
             } label: {
                 VStack(alignment: dials ? .center : .leading, spacing: compact ? 8 : 0) {
-                    if dials { dialHeader(reading.primary) } else { barHeader(reading.primary) }
-                    if let forecast = reading.forecast {
-                        forecastBlock(forecast)
+                    if dials && wideDial {
+                        HStack(spacing: 8) {
+                            VStack(spacing: 0) { dialHeader(reading.primary) }
+                                .frame(maxWidth: .infinity)
+                            Divider().frame(height: 128)
+                            VStack(spacing: 0) { stats(reading) }
+                                .frame(maxWidth: .infinity)
+                        }
                     } else {
-                        windowInfo(reading)
+                        if dials { dialHeader(reading.primary) } else { barHeader(reading.primary) }
+                        stats(reading)
                     }
                     if state.problem != nil {
                         Label("Last known usage", systemImage: "exclamationmark.triangle")
@@ -52,6 +59,15 @@ struct ProviderCard: View {
             .frame(maxWidth: .infinity, minHeight: compact ? 55 : 98, alignment: dials ? .center : .leading)
             .padding(dials ? 10 : 14)
             .modifier(CardBackground(compact: compact))
+        }
+    }
+
+    @ViewBuilder
+    private func stats(_ reading: Reading) -> some View {
+        if let forecast = reading.forecast {
+            forecastBlock(forecast)
+        } else {
+            windowInfo(reading)
         }
     }
 
@@ -101,7 +117,7 @@ struct ProviderCard: View {
             .lineLimit(1)
             .minimumScaleFactor(0.8)
         } else {
-            Divider().padding(.vertical, 11)
+            if !dials || !wideDial { Divider().padding(.vertical, 11) }
             let stack = dials ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 0))
             stack {
                 stat("By reset at this pace", forecast.summary, forecast.difference, warning: forecast.runsOut)
