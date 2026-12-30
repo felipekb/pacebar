@@ -26,6 +26,7 @@ enum CoreTests {
         }
         try forecasts()
         try providers()
+        try widgets()
         try protocolChecks()
         print("Passed \(tests) checks")
     }
@@ -129,6 +130,54 @@ enum CoreTests {
         try expectError(.unavailable) { try UsageDecoder.read(.claude, payload: [:], at: now) }
         try check(UsageError.from("429 Too Many Requests") == .busy, "Backoff message")
         try check(UsageError.from("please log in") == .signedOut, "Sign-in message")
+    }
+
+    static func widgets() throws {
+        let now = try Date("2026-12-30T18:00:00Z", strategy: .iso8601)
+        let end = now.addingTimeInterval(30 * 3600)
+        let quota = Allowance(
+            name: "Monthly", used: 300, limit: 2000, unit: .credits, reset: end,
+            monthly: true, estimatedReset: true)
+        let short = Allowance(
+            name: "5-hour", used: 30, limit: 100, unit: .percentage,
+            reset: now.addingTimeInterval(600))
+        let claude = Reading(plan: "omitted-plan", primary: quota, otherWindows: [short], observed: now)
+        let codex = Reading(plan: "other-plan", primary: short, observed: now)
+        let snapshot = WidgetSnapshot(codex: WidgetBalance(codex), claude: WidgetBalance(claude))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let cache = WidgetCache(file: directory.appendingPathComponent("test.json"))
+        try check((try? cache.read()) == nil, "First launch without saved usage")
+        try cache.write(snapshot)
+        let saved = try cache.read()
+        try check(saved == snapshot, "Widget cache round trip")
+        let permissions = try FileManager.default.attributesOfItem(atPath: cache.file.path)[.posixPermissions] as? Int
+        try check(permissions == 0o600, "Snapshot is owner-only")
+        let contents = try String(contentsOf: cache.file, encoding: .utf8)
+        try check(!contents.contains("plan") && !contents.contains("otherWindows"), "No account or other window data")
+        try check(saved[.claude]?.forecast?.target == claude.forecast?.target, "Shared forecast math")
+        try check(saved[.codex]?.forecast == nil, "No forecast for a rolling window")
+        try check(saved.visible(at: now).claude?.allowance.estimatedReset == true, "Estimated reset retained")
+        try check(saved.visible(at: now.addingTimeInterval(600)).codex == nil, "Remove each balance on reset")
+        let stale = saved.visible(at: now.addingTimeInterval(1800))
+        try check(stale.claude?.lastKnown == true && stale.claude?.forecast == nil, "Stale until refresh")
+        try check(saved.visible(at: now.addingTimeInterval(86400)).balances.isEmpty, "Hide day-old readings")
+        try check(saved.visible(at: now.addingTimeInterval(-600)).balances.isEmpty, "Ignore future data")
+        try check(
+            saved.entryDates(from: now) == [
+                now, now.addingTimeInterval(600),
+                now.addingTimeInterval(1800), now.addingTimeInterval(86400),
+            ], "Order and deduplicate timeline changes")
+        try cache.write(WidgetSnapshot())
+        try check(try cache.read().balances.isEmpty, "Clear old data on sign-out")
+        try Data("invalid".utf8).write(to: cache.file)
+        try check((try? cache.read()) == nil, "Unreadable snapshots are rejected")
+        for link in [WidgetDestination.overview, .detail(.codex), .detail(.claude)] {
+            try check(WidgetDestination(url: link.url) == link, "Widget link \(link)")
+        }
+        for url in ["pacebar://usage/unknown", "pacebar://usage/codex?run=true", "https://usage/claude"] {
+            try check(WidgetDestination(url: URL(string: url)!) == nil, "Reject unexpected link \(url)")
+        }
     }
 
     static func protocolChecks() throws {

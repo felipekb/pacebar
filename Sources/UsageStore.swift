@@ -60,6 +60,21 @@ final class UsageStore: ObservableObject {
     @Published var detail: Provider?
     @Published var message: String?
     @Published var login = SMAppService.mainApp.status
+    @Published var desktopSize: DesktopWidgetSize {
+        didSet {
+            defaults.set(desktopSize.rawValue, forKey: "desktopSize")
+            updateDesktop?()
+        }
+    }
+    var desktopAnchor: CGPoint? {
+        get {
+            guard let point = defaults.array(forKey: "desktopAnchor") as? [Double], point.count == 2,
+                point.allSatisfy(\.isFinite)
+            else { return nil }
+            return CGPoint(x: point[0], y: point[1])
+        }
+        set { defaults.set(newValue.map { [$0.x, $0.y] }, forKey: "desktopAnchor") }
+    }
     @Published var layout: PanelLayout {
         didSet {
             defaults.set(layout.rawValue, forKey: "layout")
@@ -81,9 +96,11 @@ final class UsageStore: ObservableObject {
     }
     private let defaults: UserDefaults
     var updateBar: (() -> Void)?
+    var updateDesktop: (() -> Void)?
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        desktopSize = DesktopWidgetSize(rawValue: defaults.string(forKey: "desktopSize") ?? "") ?? .off
         layout = PanelLayout(rawValue: defaults.string(forKey: "layout") ?? "") ?? .forecast
         barStyle = BarStyle(rawValue: defaults.string(forKey: "barStyle") ?? "") ?? .remaining
         reminders = defaults.bool(forKey: "reminders")
@@ -147,6 +164,7 @@ final class UsageStore: ObservableObject {
                 }.value
                 now = Date()
                 states[provider]?.receive(result)
+                if !fetching { publishWidgets() }
                 updateBar?()
                 if !fetching && reminders { await remindIfNeeded() }
             }

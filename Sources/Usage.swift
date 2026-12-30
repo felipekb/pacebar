@@ -7,7 +7,7 @@ enum Provider: String, CaseIterable, Sendable {
     var signIn: String { self == .codex ? "codex login" : "claude auth login" }
 }
 
-enum Unit: Equatable, Sendable {
+enum Unit: Codable, Equatable, Sendable {
     case credits
     case currency(String)
     case percentage
@@ -38,7 +38,7 @@ func duration(_ seconds: TimeInterval) -> String {
     return "\(minutes)m"
 }
 
-struct Allowance: Sendable, Equatable {
+struct Allowance: Codable, Sendable, Equatable {
     let name: String
     let used: Double
     let limit: Double

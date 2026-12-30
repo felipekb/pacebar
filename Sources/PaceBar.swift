@@ -17,6 +17,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let store = UsageStore()
     private let popover = NSPopover()
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+    private var desktop: DesktopWidgetPanel?
+    private var pendingDestination: WidgetDestination?
     private var screensAsleep = false
     private var reportLaunch = CommandLine.arguments.contains("--report-launch")
 
@@ -29,6 +31,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.behavior = .transient
         popover.delegate = self
         popover.installPanel(store)
+        desktop = DesktopWidgetPanel(store: store) { [weak self] destination in
+            self?.show(destination)
+        }
         store.updateBar = { [weak self] in
             guard let self else { return }
             let icon = StatusIcon(store)
@@ -49,6 +54,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         timer.tolerance = 4
         RunLoop.main.add(timer, forMode: .common)
         store.refresh(.timer)
+        if let destination = pendingDestination {
+            pendingDestination = nil
+            show(destination)
+        }
     }
 
     private func reportStatus() {
@@ -57,13 +66,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             let outcome = store.reading(provider) != nil ? "ready" : "unavailable"
             return "\(provider.name): \(outcome)"
         }
-        let report = (["Menu bar item attached: \(inMenuBar)"] + sources).joined(separator: "\n")
+        var lines = ["Menu bar item attached: \(inMenuBar)"] + sources
+        lines.append("Extra desktop panel: \(store.desktopSize.rawValue), visible: \(desktop?.isVisible == true)")
+        let cached = try? WidgetCache.local().read()
+        lines.append("Widget snapshot matches: \(cached == store.widgetSnapshot)")
+        let report = lines.joined(separator: "\n")
         FileHandle.standardOutput.write(Data((report + "\n").utf8))
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if !popover.isShown { toggle() }
         return true
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let destination = urls.compactMap(WidgetDestination.init(url:)).first else { return }
+        show(destination)
+        // A widget tap can recover a missing cache even when the CLI readings are still fresh.
+        if !store.fetching && !store.states.isEmpty { store.publishWidgets() }
+    }
+
+    private func show(_ destination: WidgetDestination) {
+        // Launch Services can deliver a widget link before the popover has a controller.
+        guard popover.contentViewController != nil else {
+            pendingDestination = destination
+            return
+        }
+        switch destination {
+        case .overview: store.detail = nil
+        case .detail(let provider): store.detail = provider
+        }
+        if !popover.isShown { toggle() }
     }
 
     @objc private func tick() {

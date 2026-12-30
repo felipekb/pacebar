@@ -1,4 +1,5 @@
 import SwiftUI
+import WidgetKit
 
 @main
 @MainActor
@@ -23,9 +24,13 @@ enum PreviewTests {
         }
         try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
         try render(store, "loading", .light)
+        try widgets(store, scenario: "empty")
         load(.codex, 14570, 40000)
         load(.claude, 300, 2000)
         precondition(store.signal?.contains("both") == true)
+        try widgets(store, scenario: "usage")
+        try widgetHandoff(store)
+        try desktopWidget(store, preferences: prefs)
         checkSwitchingLayouts(store, preferences: prefs)
         for layout in PanelLayout.allCases {
             store.layout = layout
@@ -49,15 +54,121 @@ enum PreviewTests {
         load(.claude, 1965, 2000)
         precondition(store.signal?.contains("run out") == true)
         try render(store, "low", .light)
+        try widgets(store, scenario: "low")
         store.states[.codex]?.receive(.failure(.timedOut))
         precondition(store.reading(.codex) != nil && store.failed)
         store.states[.claude]?.receive(.failure(.signedOut))
         precondition(store.reading(.claude) == nil)
+        precondition(store.widgetSnapshot.codex?.lastKnown == true && store.widgetSnapshot.claude == nil)
+        try widgets(store, scenario: "offline")
         try render(store, "offline", .dark)
         refreshRules(store)
         store.now = end
         precondition(store.reading(.codex) == nil)
+        precondition(store.widgetSnapshot.balances.isEmpty)
         print("Native view and refresh checks passed")
+    }
+
+    static func widgetHandoff(_ store: UsageStore) throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let cache = WidgetCache(file: folder.appendingPathComponent("widget-v1.json"))
+        let original = store.states
+        defer { store.states = original }
+        var reloads = 0
+        func publish() {
+            store.publishWidgets(cache: cache) { kind in
+                precondition(kind == WidgetSnapshot.kind)
+                // Read at the instant WidgetCenter would request a reload.
+                let saved = try! cache.read()
+                let timeline = UsageTimeline().timeline(for: saved, at: store.now)
+                precondition(timeline.entries.first?.snapshot == store.widgetSnapshot)
+                precondition(timeline.entries.last?.snapshot.balances.isEmpty == true)
+                if reloads == 0 {
+                    precondition(timeline.entries.count == 3 && saved.balances.count == 2)
+                    precondition(timeline.entries[1].snapshot.balances.allSatisfy(\.lastKnown))
+                }
+                reloads += 1
+            }
+        }
+        publish()
+        try FileManager.default.removeItem(at: cache.file)
+        publish()
+        store.states[.codex]?.receive(.failure(.signedOut))
+        publish()
+        store.states[.claude]?.receive(.failure(.signedOut))
+        publish()
+        precondition(reloads == 4 && store.message == nil, "Every completed refresh must reach WidgetKit")
+        print("App to WidgetKit handoff, cache recovery and sign-out passed")
+    }
+
+    static func desktopWidget(_ store: UsageStore, preferences: UserDefaults) throws {
+        var links: [WidgetDestination] = []
+        let panel = DesktopWidgetPanel(store: store) { links.append($0) }
+        defer { panel.orderOut(nil) }
+        precondition(!panel.isVisible && store.desktopSize == .off)
+        precondition(!panel.canBecomeKey && !panel.canBecomeMain && !panel.hidesOnDeactivate)
+        precondition(panel.level.rawValue > Int(CGWindowLevelForKey(.desktopIconWindow)))
+        precondition(panel.level.rawValue < NSWindow.Level.normal.rawValue)
+        precondition(panel.collectionBehavior.contains([.canJoinAllSpaces, .stationary, .ignoresCycle]))
+        func mouse(_ type: NSEvent.EventType, x: CGFloat, y: CGFloat) {
+            let event = NSEvent.mouseEvent(
+                with: type, location: NSPoint(x: x, y: y), modifierFlags: [], timestamp: 0,
+                windowNumber: panel.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+            panel.sendEvent(event)
+        }
+        func click(_ x: CGFloat, _ y: CGFloat) {
+            mouse(.leftMouseDown, x: x, y: y)
+            mouse(.leftMouseUp, x: x, y: y)
+        }
+        func choose(_ title: String) {
+            let menu = panel.widgetMenu()
+            let index = menu.indexOfItem(withTitle: title)
+            precondition(index >= 0, "Missing desktop widget action \(title)")
+            menu.performActionForItem(at: index)
+        }
+        store.desktopSize = .medium
+        precondition(panel.isVisible && panel.frame.size == DesktopWidgetSize.medium.dimensions)
+        precondition(panel.screen?.visibleFrame.contains(panel.frame) == true)
+        if let view = panel.contentView {
+            view.layoutSubtreeIfNeeded()
+            precondition(view.bounds.size == panel.frame.size)
+            let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            try save(bitmap, "desktop-panel")
+        }
+        click(70, 80)
+        click(240, 100)
+        click(160, 18)
+        precondition(links == [.detail(.codex), .detail(.claude), .overview])
+        let initial = panel.frame
+        mouse(.leftMouseDown, x: 60, y: 90)
+        mouse(.leftMouseDragged, x: 110, y: 50)
+        mouse(.leftMouseUp, x: 60, y: 90)
+        precondition(links.count == 3 && panel.frame == initial.offsetBy(dx: 50, dy: -40))
+        let dragged = panel.frame
+        choose(DesktopWidgetSize.large.label)
+        precondition(panel.frame.size == DesktopWidgetSize.large.dimensions && panel.frame.maxY == dragged.maxY)
+        click(100, 257)
+        click(100, 100)
+        precondition(links.suffix(2) == [.detail(.codex), .detail(.claude)])
+        let restored = UsageStore(defaults: preferences)
+        precondition(restored.desktopSize == .large)
+        precondition(restored.desktopAnchor == NSPoint(x: dragged.minX, y: dragged.maxY))
+        choose(DesktopWidgetSize.small.label)
+        precondition(panel.frame.size == DesktopWidgetSize.small.dimensions)
+        click(70, 90)
+        precondition(links.last == .overview)
+        store.desktopAnchor = NSPoint(x: -99999, y: 99999)
+        store.updateDesktop?()
+        precondition(panel.screen?.visibleFrame.contains(panel.frame) == true)
+        choose("Remove Widget")
+        precondition(!panel.isVisible && store.desktopSize == .off)
+        let screen = NSRect(x: -1600, y: 80, width: 1600, height: 900)
+        let clamped = DesktopWidgetPanel.placement(
+            size: DesktopWidgetSize.large.dimensions, anchor: NSPoint(x: -5, y: 82), within: screen)
+        precondition(screen.contains(clamped))
+        print("Desktop widget placement, click, drag, resize, restore and removal passed")
     }
 
     static func checkSwitchingLayouts(_ store: UsageStore, preferences: UserDefaults) {
@@ -106,23 +217,50 @@ enum PreviewTests {
             .background(scheme == .dark ? Color(white: 0.135) : Color(white: 0.955))
             .environment(\.colorScheme, scheme)
             .environment(\.locale, Locale(identifier: "en_US"))
+        let name = title.lowercased() + (scheme == .dark ? "-dark" : "-light")
+        let bounds = try capture(content, name, scheme)
+        let expectedWidth = store.layout == .compact && store.detail == nil ? 310 : 356
+        precondition(Int(bounds.width) == expectedWidth && bounds.height > 150 && bounds.height < 600)
+        print("\(name): \(Int(bounds.width)) × \(Int(bounds.height)) pt")
+    }
+
+    static func widgets(_ store: UsageStore, scenario: String) throws {
+        let sizes: [(WidgetFamily, String, CGFloat, CGFloat)] = [
+            (.systemSmall, "small", 164, 164), (.systemMedium, "medium", 344, 164), (.systemLarge, "large", 344, 344),
+        ]
+        for (family, label, width, height) in sizes {
+            for scheme in [ColorScheme.light, .dark] {
+                let name = "widget-\(scenario)-\(label)-\(scheme == .dark ? "dark" : "light")"
+                let content = WidgetFace(snapshot: store.widgetSnapshot, family: family)
+                    .frame(width: width, height: height)
+                    .background(WidgetBackground())
+                    .clipShape(RoundedRectangle(cornerRadius: 27.88, style: .continuous))
+                    .environment(\.colorScheme, scheme)
+                    .environment(\.locale, Locale(identifier: "en_US"))
+                let bounds = try capture(content, name, scheme)
+                precondition(bounds.width == width && bounds.height == height)
+            }
+        }
+        print("Widget renders: \(scenario) • 3 sizes, light and dark")
+    }
+
+    static func capture(_ content: some View, _ name: String, _ scheme: ColorScheme) throws -> NSRect {
         // A hosting view also renders the native macOS controls (notably the options menu).
         let view = NSHostingView(rootView: content)
         let window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+        window.backgroundColor = .clear
+        window.isOpaque = false
         window.contentView = view
         window.setContentSize(view.fittingSize)
         view.layoutSubtreeIfNeeded()
         let bounds = view.bounds
         guard let bitmap = view.bitmapImageRepForCachingDisplay(in: bounds) else {
-            fatalError("Unable to render \(title)")
+            fatalError("Unable to render \(name)")
         }
         view.cacheDisplay(in: bounds, to: bitmap)
-        let expectedWidth = store.layout == .compact && store.detail == nil ? 310 : 356
-        precondition(Int(bounds.width) == expectedWidth && bounds.height > 150 && bounds.height < 600)
-        let name = title.lowercased() + (scheme == .dark ? "-dark" : "-light")
         try save(bitmap, name)
-        print("\(name): \(Int(bounds.width)) × \(Int(bounds.height)) pt")
+        return bounds
     }
 
     static func save(_ bitmap: NSBitmapImageRep, _ name: String) throws {

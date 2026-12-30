@@ -6,6 +6,20 @@ A native macOS menu bar app for the allowances reported by Codex and Claude Code
 
 Open [Designs.html](Designs.html) for the interactive design preview. It uses rounded example balances and a fixed date, so changing scenarios never makes a network request.
 
+## Desktop widgets
+
+Open PaceBar once, then **right-click the desktop → Edit Widgets → PaceBar**. Drag a widget onto the desktop or into Notification Center.
+
+![PaceBar widgets showing balances, forecasts and usage targets in three sizes](Designs/widgets.png)
+
+- **Small** shows the percentage left for each provider.
+- **Medium** adds projected usage at reset and flags an early cutoff.
+- **Large** includes credit balances, projected unused amounts, current pace and targets.
+
+Click the widget to open PaceBar. On Medium and Large, click a provider for its details. Keep the menu bar app running for new readings. If a widget says **Open PaceBar**, click it or choose **… → Desktop widgets → Refresh Widgets**. macOS controls when each update appears.
+
+For an additional panel that follows the menu bar immediately, choose **… → Desktop widgets → Pin an Extra Panel**. Drag it to move it. Right-click to resize, refresh or remove it. Its position and size are saved separately from macOS widgets.
+
 ## Where the numbers come from
 
 | Provider | CLI source | What PaceBar reads |
@@ -36,16 +50,18 @@ Requires macOS 14+, Swift 6 from Apple’s Command Line Tools, and signed-in `co
 
 ```sh
 make test       # Offline fixtures and CLI protocol tests
-make previews   # Native light/dark renders and state checks in .build/previews
+make previews   # Menu bar and widget renders, interactions, and data handoff tests
 make check      # Live, read-only usage check using the local CLI accounts
 make run        # Build, ad-hoc sign, install in ~/Applications, and open
 ```
 
-Quit an existing copy before installing a new build. To remove PaceBar, turn off Open at login, quit via **… → Quit PaceBar**, and move `~/Applications/PaceBar.app` to the Trash.
+Quit an existing copy before installing a new build. The Makefile builds the WidgetKit extension, signs it, and embeds it in the signed app. To remove PaceBar, remove its desktop widgets, turn off Open at login, quit via **… → Quit PaceBar**, and move `~/Applications/PaceBar.app` and `~/Library/Caches/local.pacebar.PaceBar/` to the Trash.
 
 ## Data and refreshes
 
-PaceBar asks `codex app-server --stdio` for `account/rateLimits/read` and Claude Code for `get_usage` with `skip_behaviors: true`. No model prompts or token-counting requests are sent. Authentication stays with the CLIs. PaceBar keeps the current readings in memory and stores only preferences and reminder reset dates in user defaults.
+PaceBar asks `codex app-server --stdio` for `account/rateLimits/read` and Claude Code for `get_usage` with `skip_behaviors: true`. No model prompts or token-counting requests are sent. Authentication stays with the CLIs. Preferences and reminder reset dates are stored in user defaults.
+
+After a refresh, PaceBar replaces `~/Library/Caches/local.pacebar.PaceBar/widget-v1.json` with an owner-only snapshot of each primary allowance, observation time and freshness flag. The sandboxed extension has read-only access to that file. It makes no CLI or network requests. The widget marks readings as last known after a failed check or 30 minutes, hides their forecasts, and drops each balance at reset or after 24 hours, whichever comes first.
 
 The app checks on launch and about every five minutes while the display is awake. Reopening or waking can refresh readings older than two minutes. Each CLI runs independently. On a connection failure, a previously successful reading is labeled as stale until the window resets. A rate-limited check backs off for 15 minutes.
 

@@ -6,9 +6,19 @@
     <key>CFBundleDisplayName</key><string>PaceBar</string>
     <key>CFBundleExecutable</key><string>PaceBar</string>
     <key>CFBundleIdentifier</key><string>local.pacebar.PaceBar</string>
-    <key>CFBundleShortVersionString</key><string>1.0.0</string>
-    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleShortVersionString</key><string>1.1.0</string>
+    <key>CFBundleVersion</key><string>3</string>
     <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleSupportedPlatforms</key><array><string>MacOSX</string></array>
+    <key>DTPlatformName</key><string>macosx</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key><string>local.pacebar.PaceBar.usage</string>
+            <key>CFBundleTypeRole</key><string>Viewer</string>
+            <key>CFBundleURLSchemes</key><array><string>pacebar</string></array>
+        </dict>
+    </array>
     <key>CFBundleIconFile</key><string>PaceBar</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>NSPrincipalClass</key><string>NSApplication</string>

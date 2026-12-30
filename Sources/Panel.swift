@@ -157,6 +157,28 @@ struct Panel: View {
                     ForEach(BarStyle.allCases, id: \.self) { Text($0.rawValue) }
                 }
                 .pickerStyle(.menu)
+                Menu("Desktop widgets") {
+                    Button("How to Add a Widget") {
+                        store.message =
+                            "Right-click your desktop, choose Edit Widgets, then search for PaceBar. Keep PaceBar running for fresh usage."
+                    }
+                    Button("Refresh Widgets") { store.refresh(.manual) }
+                        .disabled(store.fetching)
+                    Divider()
+                    Menu("Pin an Extra Panel") {
+                        Picker("Size", selection: desktopSelection) {
+                            ForEach(DesktopWidgetSize.allCases, id: \.self) { Text($0.label) }
+                        }
+                        .pickerStyle(.inline)
+                        if store.desktopSize != .off {
+                            Divider()
+                            Button("Reset Position") {
+                                store.desktopAnchor = nil
+                                store.updateDesktop?()
+                            }
+                        }
+                    }
+                }
                 Divider()
                 Toggle(
                     "Month-end reminder", isOn: Binding(get: { store.reminders }, set: { _ in store.changeReminders() })
@@ -181,11 +203,22 @@ struct Panel: View {
             .menuIndicator(.hidden)
             .fixedSize()
             .accessibilityLabel("PaceBar options")
-            .help("Layout, reminders and settings")
+            .help("Layout, desktop widget, reminders and settings")
         }
         .font(.system(size: 14, weight: .medium))
         .foregroundStyle(.secondary)
         .padding(.horizontal, 6)
+    }
+
+    private var desktopSelection: Binding<DesktopWidgetSize> {
+        Binding(
+            get: { store.desktopSize },
+            set: { size in
+                store.desktopSize = size
+                store.message =
+                    size == .off
+                    ? nil : "Panel added behind your windows. Drag to move it, or right-click to resize or remove it."
+            })
     }
 }
 
